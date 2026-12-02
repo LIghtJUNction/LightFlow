@@ -320,21 +320,51 @@ fn lfw_loop_projects_requires_configured_default_workflow_sources()
     let root = base.join("core");
     let projects = root.join("projects");
     fs::create_dir_all(&projects)?;
-    fs::write(
-        projects.join("lightflow-projects.toml"),
-        "[workspaces]\nexpected = []\n\n[workflows]\ndefault_sources = [\"lightflow-custom-tools\"]\n",
-    )?;
+    let config_path = projects.join("lightflow-projects.toml");
+    let config_source =
+        "[workspaces]\nexpected = []\n\n[workflows]\ndefault_sources = [\"lightflow-custom-tools\"]\n";
+    fs::write(&config_path, config_source)?;
 
     let output = lfw_command(&root).args(["loop", "projects"]).output()?;
-    assert!(!output.status.success());
-    let report: serde_json::Value = serde_json::from_slice(&output.stderr)?;
-    assert_eq!(report["valid"], false);
-    assert_eq!(report["expected_count"], 1);
-    assert_eq!(report["missing_count"], 1);
+    let config_after = fs::read_to_string(&config_path);
+    let diagnostics = format!(
+        "project root: {}\nconfig path: {}\nexpected config:\n{config_source}\n\
+         config after CLI: {config_after:?}\nstatus: {}\nstdout:\n{}\nstderr:\n{}",
+        root.display(),
+        config_path.display(),
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(!output.status.success(), "{diagnostics}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stderr)
+        .unwrap_or_else(|error| panic!("invalid loop projects JSON: {error}\n{diagnostics}"));
+    assert_eq!(
+        config_after.as_deref().ok(),
+        Some(config_source),
+        "{diagnostics}"
+    );
+    assert_eq!(
+        report["project_root"],
+        serde_json::json!(fs::canonicalize(&root)?),
+        "{diagnostics}"
+    );
+    assert_eq!(
+        report["project_config_path"],
+        serde_json::json!(fs::canonicalize(&config_path)?),
+        "{diagnostics}"
+    );
+    assert_eq!(report["project_config_present"], true, "{diagnostics}");
+    assert_eq!(report["project_config_valid"], true, "{diagnostics}");
+    assert_eq!(report.get("project_config_error"), None, "{diagnostics}");
+    assert_eq!(report["valid"], false, "{diagnostics}");
     assert_eq!(
         report["default_workflow_sources"],
-        serde_json::json!(["lightflow-custom-tools"])
+        serde_json::json!(["lightflow-custom-tools"]),
+        "{diagnostics}"
     );
+    assert_eq!(report["expected_count"], 1, "{diagnostics}");
+    assert_eq!(report["missing_count"], 1, "{diagnostics}");
     let missing_custom = report["workspaces"]
         .as_array()
         .expect("workspaces")
