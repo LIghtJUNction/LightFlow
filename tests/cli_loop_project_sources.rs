@@ -321,8 +321,7 @@ fn lfw_loop_projects_requires_configured_default_workflow_sources()
     let projects = root.join("projects");
     fs::create_dir_all(&projects)?;
     let config_path = projects.join("lightflow-projects.toml");
-    let config_source =
-        "[workspaces]\nexpected = []\n\n[workflows]\ndefault_sources = [\"lightflow-custom-tools\"]\n";
+    let config_source = "[workspaces]\nexpected = []\n\n[workflows]\ndefault_sources = [\"lightflow-custom-tools\"]\n";
     fs::write(&config_path, config_source)?;
 
     let output = lfw_command(&root).args(["loop", "projects"]).output()?;
