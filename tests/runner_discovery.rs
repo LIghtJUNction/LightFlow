@@ -9,8 +9,8 @@ fn write_workflow(root: &std::path::Path, metadata: &str, body: &str) {
     fs::write(
         workflow.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"lightflow-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
-             {metadata}\n[dependencies]\nlightflow = \"0.1.4\"\n"
+            "[package]\nname = \"lightflow-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\nautolib = false\n\
+             {metadata}\n[workspace]\n"
         ),
     )
     .expect("manifest");
@@ -23,6 +23,23 @@ fn write_workflow(root: &std::path::Path, metadata: &str, body: &str) {
     )
     .expect("library");
     fs::write(workflow.join("src/bin/runner.rs"), body).expect("runner");
+}
+
+fn write_echo_runner(root: &std::path::Path) {
+    write_workflow(
+        root,
+        "[package.metadata.lightflow]\nrunner = \"runner\"\n",
+        r##"use std::io::{self, Read};
+
+fn main() {
+    let mut request = String::new();
+    io::stdin().read_to_string(&mut request).expect("request");
+    println!(
+        r#"{{"outputs":{{"value":{request}}},"artifacts":[],"replay_fingerprint":{{"implementation":"runner-discovery-fixture-v1"}}}}"#
+    );
+}
+"##,
+    );
 }
 
 #[test]
@@ -74,16 +91,14 @@ fn explicit_runner_engine_without_runner_metadata_fails_closed_at_run() {
 
 #[test]
 fn explicit_top_level_spec_cannot_inherit_catalog_runner_by_reused_id() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let service = ApiService::new(root);
+    let root = tempfile::tempdir().expect("tempdir");
+    write_echo_runner(root.path());
+    let service = ApiService::new(root.path());
     let workflow = service
-        .get_workflow("lightflow.text_regex")
+        .get_workflow("lightflow.fixture")
         .expect("catalog workflow");
     let options = WorkflowExecutionOptions {
-        inputs: Map::from_iter([
-            ("text".to_owned(), json!("cat 42")),
-            ("pattern".to_owned(), json!(r"\d+")),
-        ]),
+        inputs: Map::from_iter([("value".to_owned(), json!("cat 42"))]),
         ..WorkflowExecutionOptions::default()
     };
 
@@ -93,27 +108,25 @@ fn explicit_top_level_spec_cannot_inherit_catalog_runner_by_reused_id() {
     assert!(
         error
             .to_string()
-            .contains("without a discovered runner origin")
+            .contains("without a discovered runner origin"),
+        "{error}"
     );
 }
 
 #[test]
 fn explicit_composite_spec_can_execute_discovered_runner_child() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let service = ApiService::new(root);
+    let root = tempfile::tempdir().expect("tempdir");
+    write_echo_runner(root.path());
+    let service = ApiService::new(root.path());
     let mut workflow = lightflow::workflow!()
         .name("Explicit Composite")
-        .input("text", "text")
-        .input("pattern", "text")
-        .node("regex", "lightflow.text_regex")
+        .input("value", "json")
+        .node("runner", "lightflow.fixture")
         .build();
     workflow.id = "lightflow.explicit_composite".to_owned();
     workflow.version = "0.1.0".to_owned();
     let options = WorkflowExecutionOptions {
-        inputs: Map::from_iter([
-            ("text".to_owned(), json!("cat 42")),
-            ("pattern".to_owned(), json!(r"\d+")),
-        ]),
+        inputs: Map::from_iter([("value".to_owned(), json!("cat 42"))]),
         ..WorkflowExecutionOptions::default()
     };
 
@@ -121,7 +134,13 @@ fn explicit_composite_spec_can_execute_discovered_runner_child() {
         .execute_workflow_spec(&workflow, options)
         .expect("explicit composite");
     assert_eq!(execution.nodes.len(), 1);
-    assert_eq!(execution.nodes[0].outputs["first_match"], "42");
+    let request = &execution.nodes[0].outputs["value"];
+    assert_eq!(request["protocol"], "lightflow.runner.v1");
+    assert_eq!(
+        request["workflow"],
+        json!({"id": "lightflow.fixture", "version": "0.1.0"})
+    );
+    assert_eq!(request["inputs"], json!({"value": "cat 42"}));
     assert_eq!(
         execution.nodes[0]
             .runtime
