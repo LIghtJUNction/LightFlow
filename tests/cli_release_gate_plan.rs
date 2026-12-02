@@ -289,7 +289,7 @@ fn prepare_release_gate_fixture(root: &Path) -> Result<(), Box<dyn std::error::E
         fs::copy(repository.join(relative), destination)?;
     }
 
-    let standard = repository.join("projects/lightflow-std");
+    let standard = repository.join("tests/fixtures/release_gate");
     fs::copy(standard.join("Cargo.toml"), root.join("Cargo.toml"))?;
     // Keep the real local text pipeline and a declared model warning, without running a model.
     for workflow in ["text_plan", "text_prompt", "text_result", "text_to_image"] {
