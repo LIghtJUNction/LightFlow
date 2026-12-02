@@ -14,13 +14,50 @@ use support::*;
 #[test]
 fn lfw_release_check_reports_release_gates_without_running_them()
 -> Result<(), Box<dyn std::error::Error>> {
-    let report = lfw(Path::new(env!("CARGO_MANIFEST_DIR")), ["release", "check"])?;
+    let fixture = tempfile::tempdir()?;
+    let fixture_root = fixture.path().canonicalize()?;
+    let root = fixture_root.as_path();
+    prepare_release_gate_fixture(root)?;
+
+    let before = lfw(root, ["release", "check"])?;
+    assert_eq!(before["valid"], false, "release check report:\n{before:#?}");
+    assert_eq!(before["failed"], 1, "release check report:\n{before:#?}");
+    let replay_gate = before["checks"]
+        .as_array()
+        .expect("release checks")
+        .iter()
+        .find(|check| check["id"] == "release.review.selected_workflow_loop")
+        .expect("selected workflow review");
+    assert_eq!(replay_gate["status"], "failed", "{replay_gate:#?}");
+    assert!(
+        replay_gate["details"]
+            .as_array()
+            .expect("replay gate details")
+            .iter()
+            .any(|detail| detail
+                .as_str()
+                .is_some_and(|detail| detail.starts_with("loop.selected.replay.required:"))),
+        "{replay_gate:#?}"
+    );
+
+    let run = lfw(
+        root,
+        [
+            "run",
+            "lightflow.text_plan",
+            "-i",
+            "value=\"release gate fixture\"",
+        ],
+    )?;
+    let run_id = run["run_id"].as_str().expect("completed fixture run id");
+    let trace = lfw(root, ["trace", run_id])?;
+    assert_eq!(trace["manifest"]["status"], "completed", "{trace:#?}");
+    assert_eq!(run["workflow_id"], "lightflow.text_plan");
+
+    let report = lfw(root, ["release", "check"])?;
     assert_eq!(report["dry_run"], true);
     assert_eq!(report["workflow_id"], "lightflow.text_plan");
-    assert_eq!(
-        report["project_root"],
-        Path::new(env!("CARGO_MANIFEST_DIR")).display().to_string()
-    );
+    assert_eq!(report["project_root"], root.display().to_string());
 
     let checks = report["checks"].as_array().expect("release checks");
     let passed = checks
@@ -235,5 +272,57 @@ fn lfw_dev_check_reports_developer_gate_plan_without_running_commands()
             .iter()
             .any(|check| check["id"] == "release.command.test" && check["status"] == "planned")
     );
+    Ok(())
+}
+
+fn prepare_release_gate_fixture(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for relative in [
+        ".gitignore",
+        "CHANGELOG.md",
+        "docs/v0.2-checklist.md",
+        "docs/runtime-verification.md",
+        "docs/local-workflow-loop.md",
+    ] {
+        let destination = root.join(relative);
+        fs::create_dir_all(destination.parent().expect("fixture file parent"))?;
+        fs::copy(repository.join(relative), destination)?;
+    }
+
+    let standard = repository.join("projects/lightflow-std");
+    fs::copy(standard.join("Cargo.toml"), root.join("Cargo.toml"))?;
+    // Keep the real local text pipeline and a declared model warning, without running a model.
+    for workflow in ["text_plan", "text_prompt", "text_result", "text_to_image"] {
+        for relative in [
+            "Cargo.toml".to_owned(),
+            "src/lib.rs".to_owned(),
+            format!(
+                ".agent/skills/lightflow-{}/SKILL.md",
+                workflow.replace('_', "-")
+            ),
+        ] {
+            let path = Path::new("workflows").join(workflow).join(relative);
+            let destination = root.join(&path);
+            fs::create_dir_all(destination.parent().expect("workflow fixture parent"))?;
+            fs::copy(standard.join(path), destination)?;
+        }
+    }
+
+    git_ok(root, ["init"])?;
+    git_ok(root, ["add", "."])?;
+    git_ok(
+        root,
+        [
+            "-c",
+            "user.name=LightFlow Test",
+            "-c",
+            "user.email=lightflow@example.test",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "release gate fixture",
+        ],
+    )?;
     Ok(())
 }
