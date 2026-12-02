@@ -48,7 +48,7 @@ fn lfw_release_check_reports_release_gates_without_running_them()
     assert_eq!(report["failed"], failed);
     assert_eq!(report["planned"], planned);
     assert_eq!(report["skipped"], skipped);
-    assert_eq!(report["valid"], true);
+    assert_eq!(report["valid"], true, "release check report:\n{report:#?}");
     assert_eq!(failed, 0);
     assert_eq!(report["failed"], 0);
     assert_eq!(report["issues"], serde_json::json!([]));
