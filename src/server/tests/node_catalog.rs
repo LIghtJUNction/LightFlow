@@ -21,23 +21,20 @@ async fn node_directory_endpoints_return_editor_contracts() {
         text_to_image["runtimes"][0]["capability"],
         "lightflow.image.generate"
     );
-    let preview = text_to_image["runtimes"]
+    let runtimes = text_to_image["runtimes"].as_array().expect("runtimes");
+    assert_eq!(runtimes.len(), 1);
+    assert_eq!(runtimes[0]["engine"], "runner.v1");
+    let selected = runtimes[0]["executors"]
         .as_array()
-        .expect("runtimes")
-        .iter()
-        .flat_map(|runtime| {
-            runtime["executors"]
-                .as_array()
-                .expect("runtime executors")
-                .iter()
-        })
-        .find(|executor| executor["id"] == "builtin.preview.v1")
-        .expect("preview executor");
-    assert_eq!(preview["status"], "preview");
-    assert_eq!(preview["available"], true);
-    assert_eq!(preview["data_policy"], "artifact_handles");
-    assert_eq!(preview["plans_models"], true);
-    assert_eq!(preview["status_reason"], "available in this build");
+        .expect("runtime executors");
+    assert_eq!(selected.len(), 1);
+    let runner = &selected[0];
+    assert_eq!(runner["id"], "runner.v1");
+    assert_eq!(runner["status"], "runner");
+    assert_eq!(runner["available"], true);
+    assert_eq!(runner["data_policy"], "artifact_handles");
+    assert_eq!(runner["plans_models"], false);
+    assert_eq!(runner["status_reason"], "available in this build");
     assert_eq!(text_to_image["validation"]["valid"], true);
 
     let node = request_json(&app, "/nodes/lightflow.text_to_image").await;
@@ -47,6 +44,17 @@ async fn node_directory_endpoints_return_editor_contracts() {
 
     let executors = request_json(&app, "/executors").await;
     assert_eq!(executors["status"], 200);
+    let preview = executors["body"]["executors"]
+        .as_array()
+        .expect("executors")
+        .iter()
+        .find(|executor| executor["id"] == "builtin.preview.v1")
+        .expect("preview executor");
+    assert_eq!(preview["status"], "preview");
+    assert_eq!(preview["available"], true);
+    assert_eq!(preview["data_policy"], "artifact_handles");
+    assert_eq!(preview["plans_models"], true);
+    assert_eq!(preview["status_reason"], "available in this build");
     let native = executors["body"]["executors"]
         .as_array()
         .expect("executors")
@@ -73,14 +81,16 @@ async fn node_directory_endpoints_return_editor_contracts() {
     let plan = request_json(&app, "/workflows/lightflow.text_to_image/plan").await;
     assert_eq!(plan["status"], 200);
     assert_eq!(plan["body"]["kind"], "leaf");
-    assert_eq!(plan["body"]["runtime"]["executor_id"], "builtin.preview.v1");
+    assert_eq!(plan["body"]["runtime"]["executor_id"], "runner.v1");
+    assert_eq!(plan["body"]["runtime"]["recipe"], "runner");
+    assert_eq!(plan["body"]["runtime"]["plans_models"], false);
     assert_eq!(plan["body"]["runtime"]["data_policy"], "artifact_handles");
     assert_eq!(
         plan["body"]["runtime"]["models"]
             .as_array()
             .expect("planned models")
             .len(),
-        1
+        0
     );
 
     for workflow_id in [
