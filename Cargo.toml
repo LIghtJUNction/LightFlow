@@ -34,6 +34,9 @@ toml_edit = "0.22.27"
 ureq = { version = "2.12.1", features = ["json"] }
 url = "2.5.8"
 
+[target.'cfg(unix)'.dependencies]
+xattr = "1.6.1"
+
 [features]
 default = ["flux", "gguf"]
 flux = []
