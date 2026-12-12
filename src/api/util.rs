@@ -169,6 +169,7 @@ fn xdg_user_dir(directory: XdgUserDirectory) -> Option<PathBuf> {
 
     let home = env::var_os("HOME").map(PathBuf::from)?;
     let config_home = env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config"));
     if let Ok(source) = fs::read_to_string(config_home.join("user-dirs.dirs"))

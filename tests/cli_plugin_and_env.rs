@@ -272,3 +272,60 @@ fn lfw_init_installs_fish_source_when_shell_is_fish() -> Result<(), Box<dyn std:
     let _ = fs::remove_dir_all(root);
     Ok(())
 }
+
+#[test]
+fn lfw_init_uses_home_config_when_xdg_config_home_is_empty()
+-> Result<(), Box<dyn std::error::Error>> {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let init = lfw_with_env_values(
+        root,
+        ["init"],
+        [("SHELL", "/usr/bin/fish"), ("XDG_CONFIG_HOME", "")],
+    )?;
+
+    let rc = root.join(".config/lightflow/.lfwrc");
+    let fish = root.join(".config/fish/config.fish");
+    assert_eq!(init["config"]["rc"], rc.to_str().unwrap());
+    assert!(rc.is_file());
+    assert!(fs::read_to_string(fish)?.contains(rc.to_str().unwrap()));
+    assert!(!root.join("lightflow/.lfwrc").exists());
+    assert!(!root.join("fish/config.fish").exists());
+    Ok(())
+}
+
+#[test]
+fn lfw_reads_home_user_dirs_when_xdg_config_home_is_empty() -> Result<(), Box<dyn std::error::Error>>
+{
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    lfw(root, ["init"])?;
+    lfw(
+        root,
+        ["new", "preview", "--runtime", "lightflow.image.generate"],
+    )?;
+    fs::create_dir_all(root.join(".config"))?;
+    fs::write(
+        root.join(".config/user-dirs.dirs"),
+        "XDG_PICTURES_DIR=\"$HOME/Images\"\n",
+    )?;
+
+    let run = lfw_with_env_values(
+        root,
+        [
+            "run",
+            "lightflow.preview",
+            "--prompt",
+            "test",
+            "--input",
+            "width=64",
+            "--input",
+            "height=64",
+        ],
+        [("XDG_CONFIG_HOME", ""), ("XDG_PICTURES_DIR", "")],
+    )?;
+    let image = Path::new(run["outputs"]["image_path"].as_str().unwrap());
+    assert!(image.starts_with(root.join("Images/lightflow")));
+    assert!(image.is_file());
+    Ok(())
+}

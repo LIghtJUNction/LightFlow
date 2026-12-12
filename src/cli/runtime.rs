@@ -229,6 +229,7 @@ fn ensure_source_line(path: &Path, source_line: &str) -> CliResult<bool> {
 
 fn xdg_config_home() -> CliResult<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .ok_or_else(|| CliError::Usage("HOME is required to locate XDG_CONFIG_HOME".to_owned()))
