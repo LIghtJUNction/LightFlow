@@ -2,7 +2,7 @@ use super::project::{workflow_collection_manifest, workflow_host_source};
 use super::{CliError, CliResult};
 use std::env;
 use std::fs;
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -208,23 +208,106 @@ fn ensure_source_line(path: &Path, source_line: &str) -> CliResult<bool> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let existing = match fs::read_to_string(path) {
-        Ok(source) => source,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+    let target = shell_config_target(path)?;
+    let mut next = String::new();
+    let original = match fs::File::open(&target) {
+        Ok(mut file) => {
+            file.read_to_string(&mut next)?;
+            Some(file)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(CliError::Io(error)),
     };
-    if existing.lines().any(|line| line.trim() == source_line) {
+    if next.lines().any(|line| line.trim() == source_line) {
         return Ok(false);
     }
-    let mut next = existing;
     if !next.is_empty() && !next.ends_with('\n') {
         next.push('\n');
     }
     next.push_str("\n# LightFlow\n");
     next.push_str(source_line);
     next.push('\n');
-    fs::write(path, next)?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".lfw-");
+    #[cfg(unix)]
+    if original.is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        // Match File::create, including the caller's umask. Existing contents stay private.
+        builder.permissions(fs::Permissions::from_mode(0o666));
+    }
+    let mut staged = builder.tempfile_in(target.parent().unwrap_or(Path::new(".")))?;
+    staged.write_all(next.as_bytes())?;
+    if let Some(file) = &original {
+        // A writable directory alone must not let init overwrite a read-only config.
+        fs::OpenOptions::new().write(true).open(&target)?;
+        copy_config_metadata(file, staged.as_file())?;
+    }
+    staged.as_file().sync_all()?;
+    if original.is_some() {
+        staged.persist(&target)
+    } else {
+        staged.persist_noclobber(&target)
+    }
+    .map_err(|error| error.error)?;
     Ok(true)
+}
+
+// Rename the target, never the user's symlink. Follow relative and dangling links
+// just as opening the original path for creation would.
+fn shell_config_target(path: &Path) -> io::Result<PathBuf> {
+    let mut target = path.to_owned();
+    for _ in 0..40 {
+        match fs::symlink_metadata(&target) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(target),
+            Err(error) => return Err(error),
+            Ok(metadata) if metadata.is_file() => return Ok(target),
+            Ok(metadata) if metadata.is_symlink() => (),
+            Ok(_) => {
+                return Err(io::Error::other(
+                    "shell configuration must be a regular file",
+                ));
+            }
+        }
+        let link = fs::read_link(&target)?;
+        target.pop();
+        target.push(link);
+    }
+    Err(io::Error::other("too many shell configuration symlinks"))
+}
+
+fn copy_config_metadata(original: &fs::File, staged: &fs::File) -> io::Result<()> {
+    let metadata = original.metadata()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, fchown};
+        use xattr::FileExt;
+
+        if metadata.nlink() > 1 {
+            return Err(io::Error::other(
+                "cannot atomically update a hard-linked shell config",
+            ));
+        }
+        let current = staged.metadata()?;
+        if (current.uid(), current.gid()) != (metadata.uid(), metadata.gid()) {
+            fchown(staged, Some(metadata.uid()), Some(metadata.gid()))?;
+        }
+        if xattr::SUPPORTED_PLATFORM {
+            // A directory default ACL may have been added since the original was created.
+            for name in staged.list_xattr()? {
+                if name == "system.posix_acl_access" && original.get_xattr(&name)?.is_none() {
+                    staged.remove_xattr(&name)?;
+                }
+            }
+            for name in original.list_xattr()? {
+                if let Some(value) = original.get_xattr(&name)?
+                    && staged.get_xattr(&name)?.as_ref() != Some(&value)
+                {
+                    staged.set_xattr(&name, &value)?;
+                }
+            }
+        }
+    }
+    staged.set_permissions(metadata.permissions())
 }
 
 fn xdg_config_home() -> CliResult<PathBuf> {

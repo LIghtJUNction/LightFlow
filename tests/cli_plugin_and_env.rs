@@ -329,3 +329,55 @@ fn lfw_reads_home_user_dirs_when_xdg_config_home_is_empty() -> Result<(), Box<dy
     assert!(image.is_file());
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn lfw_init_preserves_fish_config_on_short_write_and_retry()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(".config/fish");
+    fs::create_dir_all(&dir)?;
+    let target = dir.join("custom.fish");
+    let config = dir.join("config.fish");
+    symlink("custom.fish", &config)?;
+    let original = format!("{}set -gx KEEP yes", "# keep this line\n".repeat(1024));
+    fs::write(&target, &original)?;
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o640))?;
+
+    // Cap only the CLI child. Ignoring SIGXFSZ makes the short write return an error.
+    let failed = Command::new("sh")
+        .args([
+            "-c",
+            r#"ulimit -f 8 && trap "" XFSZ && exec "$1" init"#,
+            "sh",
+        ])
+        .arg(env!("CARGO_BIN_EXE_lfw"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("SHELL", "/usr/bin/fish")
+        .env("XDG_CONFIG_HOME", "")
+        .output()?;
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("File too large"));
+    assert_eq!(fs::read(&target)?.len(), original.len());
+    assert_eq!(fs::read_to_string(&target)?, original);
+    assert_eq!(fs::read_dir(&dir)?.count(), 2);
+
+    let env = [("SHELL", "/usr/bin/fish"), ("XDG_CONFIG_HOME", "")];
+    let init = lfw_with_env_values(root, ["init"], env)?;
+    assert_eq!(init["config"]["source_installed"], true);
+    let source = init["config"]["source_line"].as_str().unwrap();
+    let retry = lfw_with_env_values(root, ["init"], env)?;
+    assert_eq!(retry["config"]["source_installed"], false);
+    assert_eq!(fs::read_link(config)?, Path::new("custom.fish"));
+    assert_eq!(fs::metadata(&target)?.permissions().mode() & 0o777, 0o640);
+    assert_eq!(
+        fs::read_to_string(target)?,
+        format!("{original}\n\n# LightFlow\n{source}\n")
+    );
+    Ok(())
+}
