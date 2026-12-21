@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-21
+
+### Security
+
+- Update Candle Core and Transformers to 0.11.1 and resolve ZIP 9.1.3 or newer, removing the vulnerable ZIP 7.x dependency from the core lockfile.
+
 ## 0.2.0 - 2026-07-27
 
 ### Workflow DSL

@@ -1,6 +1,6 @@
 [package]
 name = "lightflow"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Lightweight AI pipelines built by agents and directed by humans."
 license = "MIT OR Apache-2.0"
@@ -16,8 +16,8 @@ members = ["."]
 anyhow = "1.0.100"
 async-trait = "0.1.89"
 axum = "0.8.9"
-candle-core = { version = "0.10.2", optional = true, default-features = false }
-candle-transformers = { version = "0.10.2", optional = true, default-features = false }
+candle-core = { version = "0.11.1", optional = true, default-features = false }
+candle-transformers = { version = "0.11.1", optional = true, default-features = false }
 glob = "0.3.3"
 libc = "0.2.186"
 petgraph = "0.8.3"
